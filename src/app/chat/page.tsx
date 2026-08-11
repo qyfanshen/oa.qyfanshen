@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
+import ChatFilePreview from "@/components/chat/ChatFilePreview";
 
 type Conversation = {
   id: string;
@@ -73,6 +74,10 @@ export default function ChatPage() {
   // 消息操作菜单
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
   const [actionMenuPos, setActionMenuPos] = useState<{ x: number; y: number } | null>(null);
+  const [previewMsg, setPreviewMsg] = useState<Message | null>(null);
+  // 会话操作菜单
+  const [actionConvoId, setActionConvoId] = useState<string | null>(null);
+  const [convoMenuPos, setConvoMenuPos] = useState<{ x: number; y: number } | null>(null);
   const longPressTimer = useRef<NodeJS.Timeout | null>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -143,7 +148,11 @@ export default function ChatPage() {
           const msg: Message = data.message;
           // 如果正在看这个会话，追加消息并标记已读
           if (msg.conversationId === activeIdRef.current) {
-            setMessages((prev) => [...prev, msg]);
+            setMessages((prev) => {
+              // 去重：乐观更新已添加的消息不再重复添加
+              if (prev.some((m) => m.id === msg.id)) return prev;
+              return [...prev, msg];
+            });
             fetch(`/api/chat/conversations/${msg.conversationId}/read`, { method: "POST" }).catch(() => {});
           } else {
             setUnreadTotal((u) => u + 1);
@@ -209,7 +218,6 @@ export default function ChatPage() {
     if (!content.trim()) return;
     setSending(true);
     try {
-      // 不再乐观 push，统一由 WS onmessage 接收（包括自己发的消息也会回显）
       const res = await fetch("/api/chat/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -222,7 +230,16 @@ export default function ChatPage() {
       });
       if (res.ok) {
         setText("");
-        // 不刷新会话列表——WS 收到消息时会 loadConversations
+        const data = await res.json();
+        if (data.message) {
+          // 乐观更新：API 返回后立即显示消息，不依赖 WS 回显
+          setMessages((prev) => {
+            if (prev.some((m) => m.id === data.message.id)) return prev;
+            return [...prev, data.message];
+          });
+        }
+        // 刷新会话列表（更新最后消息/未读）
+        loadConversations();
       }
     } finally {
       setSending(false);
@@ -237,7 +254,6 @@ export default function ChatPage() {
     fd.append("file", file);
     const up = await fetch("/api/chat/upload", { method: "POST", body: fd });
     if (!up.ok) {
-      alert("文件上传失败");
       return;
     }
     const data = await up.json();
@@ -261,26 +277,39 @@ export default function ChatPage() {
     const res = await fetch(`/api/chat/messages/${msg.id}/recall`, { method: "POST" });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.message || "撤回失败");
       return;
     }
     // 乐观更新
     setMessages((prev) => prev.map((x) => (x.id === msg.id ? { ...x, recalled: true, content: "此消息已撤回" } : x)));
   };
 
-  // 删除消息
+  // 删除消息（单向：只在自己这边隐藏，其他人依然能看到）。点击直接删除，无需确认
   const handleDelete = async (msg: Message) => {
     setActionMsg(null);
     setActionMenuPos(null);
-    if (!confirm("确定删除这条消息？删除后不可恢复")) return;
     const res = await fetch(`/api/chat/messages/${msg.id}`, { method: "DELETE" });
     if (!res.ok) {
       const data = await res.json().catch(() => ({}));
-      alert(data.message || "删除失败");
       return;
     }
     setMessages((prev) => prev.filter((x) => x.id !== msg.id));
     loadConversations();
+  };
+
+  // 清空整个会话的聊天记录（单向：只对自己隐藏，对方仍可见）
+  const clearConvo = async (convoId: string, convoName: string) => {
+    setActionConvoId(null);
+    setConvoMenuPos(null);
+    if (!confirm(`确定清空与「${convoName || "该会话"}」的聊天记录？\n仅对自己隐藏，对方仍可看到原消息`)) return;
+    const res = await fetch(`/api/chat/conversations/${encodeURIComponent(convoId)}/clear`, { method: "POST" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      alert(data.message || "清空失败");
+      return;
+    }
+    // 若当前正在看该会话，清空本地消息列表
+    if (activeId === convoId) setMessages([]);
+    await loadConversations();
   };
 
   // 关闭操作菜单（点击其他区域）
@@ -298,6 +327,22 @@ export default function ChatPage() {
       document.removeEventListener("click", close);
     };
   }, [actionMsg]);
+
+  // 关闭会话右键菜单（点击其他区域）
+  useEffect(() => {
+    if (!actionConvoId) return;
+    const close = () => {
+      setActionConvoId(null);
+      setConvoMenuPos(null);
+    };
+    const t = setTimeout(() => {
+      document.addEventListener("click", close, { once: true });
+    }, 0);
+    return () => {
+      clearTimeout(t);
+      document.removeEventListener("click", close);
+    };
+  }, [actionConvoId]);
 
   return (
     <div className="flex h-[calc(100dvh-7rem)] overflow-hidden rounded-xl border border-gray-200 bg-white">
@@ -327,10 +372,16 @@ export default function ChatPage() {
             </div>
           ) : (
             conversations.map((c) => (
-              <button
+              <div
                 key={c.id}
                 onClick={() => openConversation(c.id)}
-                className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-gray-50 transition-colors ${
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setConvoMenuPos({ x: e.clientX, y: e.clientY });
+                  setActionConvoId(c.id);
+                }}
+                className={`w-full text-left px-4 py-3 border-b border-gray-50 hover:bg-gray-50 transition-colors cursor-pointer ${
                   activeId === c.id ? "bg-blue-50/70" : ""
                 }`}
               >
@@ -348,7 +399,7 @@ export default function ChatPage() {
                   <span className="truncate text-xs text-gray-400">{c.lastMessage || "暂无消息"}</span>
                   <span className="shrink-0 text-[10px] text-gray-300">{fmtTime(c.lastTime)}</span>
                 </div>
-              </button>
+              </div>
             ))
           )}
         </div>
@@ -392,14 +443,26 @@ export default function ChatPage() {
                       )}
                       <div
                         className={`rounded-2xl px-3.5 py-2 text-sm break-words relative ${
+                          m.type === "file" && m.fileUrl
+                            ? "cursor-pointer"
+                            : m.type === "image" && m.fileUrl
+                            ? "cursor-pointer"
+                            : ""
+                        } ${
                           m.type === "system"
                             ? "mx-auto text-center text-xs text-gray-400 bg-transparent"
                             : m.recalled
                             ? "bg-gray-100 text-gray-400 italic rounded-md border border-gray-200 cursor-default"
                             : mine
-                            ? "bg-[#1e3a5f] text-white rounded-br-md cursor-pointer"
-                            : "bg-white text-gray-800 border border-gray-100 rounded-bl-md cursor-pointer"
+                            ? "bg-[#1e3a5f] text-white rounded-br-md"
+                            : "bg-white text-gray-800 border border-gray-100 rounded-bl-md"
                         }`}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (m.recalled) return;
+                          if (m.type === "file" && m.fileUrl) { setPreviewMsg(m); return; }
+                          if (m.type === "image" && m.fileUrl) { setPreviewMsg(m); return; }
+                        }}
                         onContextMenu={(e) => {
                           e.preventDefault();
                           if (!m.recalled && (canRecall || canDelete)) {
@@ -425,18 +488,22 @@ export default function ChatPage() {
                         {m.recalled ? (
                           <span className="text-gray-400">此消息已撤回</span>
                         ) : m.type === "image" && m.fileUrl ? (
-                          <img
-                            src={m.fileUrl}
-                            alt={m.fileName || "图片"}
-                            className="max-w-[220px] rounded-lg cursor-pointer"
-                            onClick={() => window.open(m.fileUrl!, "_blank")}
-                          />
+                          <button
+                            type="button"
+                            className="p-0 bg-transparent border-0 cursor-pointer max-w-[220px]"
+                            onClick={(e) => { e.stopPropagation(); e.preventDefault(); setPreviewMsg(m); }}
+                          >
+                            <img
+                              src={`/api/chat/files/${m.id}?inline=1`}
+                              alt={m.fileName || "图片"}
+                              className="max-w-[220px] rounded-lg"
+                            />
+                          </button>
                         ) : m.type === "file" && m.fileUrl ? (
-                          <a
-                            href={m.fileUrl}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="flex items-center gap-2 hover:underline"
+                          <button
+                            type="button"
+                            className="flex items-center gap-2 cursor-pointer hover:opacity-80 transition-opacity bg-transparent border-0 p-0 text-inherit"
+                            onClick={(e) => { e.stopPropagation(); e.preventDefault(); setPreviewMsg(m); }}
                           >
                             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
                               <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z" />
@@ -444,7 +511,7 @@ export default function ChatPage() {
                             </svg>
                             <span>{m.fileName || "文件"}</span>
                             <span className="text-[10px] opacity-60">{fileSizeText(m.fileSize)}</span>
-                          </a>
+                          </button>
                         ) : (
                           <span>{m.content}</span>
                         )}
@@ -524,6 +591,34 @@ export default function ChatPage() {
         </div>
       )}
 
+      {/* 会话操作菜单（清空聊天记录） */}
+      {actionConvoId && convoMenuPos && (() => {
+        const convo = conversations.find((c) => c.id === actionConvoId);
+        return (
+          <div
+            className="fixed z-50 min-w-[160px] rounded-lg bg-white py-1 shadow-xl border border-gray-200"
+            style={{ left: Math.min(convoMenuPos.x, window.innerWidth - 180), top: Math.min(convoMenuPos.y, window.innerHeight - 100) }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              onClick={() => clearConvo(actionConvoId, convo?.name || "")}
+              className="w-full px-4 py-2 text-left text-sm text-red-600 hover:bg-red-50 transition-colors"
+            >
+              清空聊天记录
+            </button>
+            <button
+              onClick={() => {
+                setActionConvoId(null);
+                setConvoMenuPos(null);
+              }}
+              className="w-full px-4 py-2 text-left text-sm text-gray-500 hover:bg-gray-50 transition-colors border-t border-gray-100"
+            >
+              取消
+            </button>
+          </div>
+        );
+      })()}
+
       {/* 新建聊天弹窗 */}
       {showNewChat && (
         <div
@@ -561,6 +656,17 @@ export default function ChatPage() {
             </div>
           </div>
         </div>
+      )}
+
+      {/* 文件预览弹窗 */}
+      {previewMsg && previewMsg.fileUrl && (
+        <ChatFilePreview
+          messageId={previewMsg.id}
+          fileName={previewMsg.fileName || "文件"}
+          fileSize={previewMsg.fileSize}
+          fileType={previewMsg.type === "image" ? "image" : "file"}
+          onClose={() => setPreviewMsg(null)}
+        />
       )}
     </div>
   );

@@ -260,7 +260,6 @@ async function main() {
     // 兼容旧表（已存在但无 recalled 字段）
     try { await db.execute("ALTER TABLE chat_messages ADD COLUMN recalled TINYINT(1) NOT NULL DEFAULT 0"); } catch {}
 
-    console.log("业务数据库表已创建完成。");
   } finally {
     await db.end();
   }

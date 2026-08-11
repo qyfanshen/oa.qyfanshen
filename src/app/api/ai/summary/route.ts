@@ -76,7 +76,6 @@ export async function POST(request: NextRequest) {
     }
 
     // 6. 解析文档
-    console.log(`[ai/summary] parsing document ${doc.id} (${doc.name})`);
     const parsed = await parseDocument(doc.storage_key);
     if (!parsed.text || parsed.text.length < 50) {
       return NextResponse.json(
@@ -89,7 +88,6 @@ export async function POST(request: NextRequest) {
     const truncated = parsed.text.slice(0, 8000);
 
     // 8. 调用 LLM
-    console.log(`[ai/summary] calling LLM for ${doc.id}`);
     const resp = await chat({
       messages: [
         { role: "system", content: PROMPTS.summary(doc.name) },

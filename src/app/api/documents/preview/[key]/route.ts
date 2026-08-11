@@ -1,12 +1,14 @@
 import { createReadStream, existsSync, mkdirSync, statSync } from "fs";
+import { readFile } from "fs/promises";
 import { exec } from "child_process";
 import path from "path";
 import { promisify } from "util";
 import { createHash } from "crypto";
 import { Readable } from "stream";
 import { NextRequest, NextResponse } from "next/server";
-import { RowDataPacket } from "mysql2";
-import { SESSION_COOKIE, readSession, getSessionFromRequest } from "@/lib/auth";
+import mammoth from "mammoth";
+import * as XLSX from "xlsx";
+import { getSessionFromRequest } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { canAccessDocument } from "@/lib/documentAccess";
 
@@ -19,7 +21,7 @@ export const maxDuration = 90;
 const uploadDir = path.join(process.cwd(), "uploads");
 const cacheDir = path.join(uploadDir, "cache");
 
-// Office 文档扩展名（需要转 PDF 的）
+// Office 文档扩展名
 const OFFICE_EXTS = [
   "doc", "docx", "dot", "dotx", "docm",
   "xls", "xlsx", "xlt", "xltx", "xlsm",
@@ -29,38 +31,30 @@ const OFFICE_EXTS = [
   "rtf", "mht", "mhtml",
 ];
 
-// LibreOffice Docker 容器名（linuxserver/libreoffice 默认容器名）
-const LIBREOFFICE_CONTAINER = process.env.LIBREOFFICE_CONTAINER || "libreoffice";
-let resolvedContainer: string | null = null;
+// 支持原生预览的格式
+const NATIVE_DOCX_EXTS = ["docx"];
+const NATIVE_EXCEL_EXTS = ["xlsx", "xls"];
+const NATIVE_TEXT_EXTS = ["txt", "md", "json", "csv", "xml", "html", "css", "js", "ts", "log", "yml", "yaml", "ini", "conf"];
+
+// LibreOffice Docker
+let resolvedContainer: string | null | undefined = undefined;
 
 async function getContainerName(): Promise<string | null> {
-  if (resolvedContainer) return resolvedContainer;
+  if (resolvedContainer !== undefined) return resolvedContainer;
   try {
-    // 查找运行中的 libreoffice 容器
     const { stdout } = await execAsync(
-      `docker ps --filter "ancestor=lscr.io/linuxserver/libreoffice" --format "{{.Names}}" 2>/dev/null | head -1`
+      `docker ps --filter "ancestor=lscr.io/linuxserver/libreoffice" --format "{{.Names}}" 2>nul || echo ""`,
+      { timeout: 5000 }
     );
     const name = stdout.trim();
-    if (name) {
+    if (name && !name.includes("Error")) {
       resolvedContainer = name;
       return name;
     }
   } catch {
     // ignore
   }
-  // 回退：找名字含 libreoffice 的容器
-  try {
-    const { stdout } = await execAsync(
-      `docker ps --format "{{.Names}}" | grep -i libreoffice | head -1`
-    );
-    const name = stdout.trim();
-    if (name) {
-      resolvedContainer = name;
-      return name;
-    }
-  } catch {
-    // ignore
-  }
+  resolvedContainer = null;
   return null;
 }
 
@@ -69,65 +63,116 @@ function getCachePath(storageKey: string): string {
   return path.join(cacheDir, `${hash}.pdf`);
 }
 
-// 在容器内转换 Office 文档为 PDF
 async function convertToPdf(srcFile: string, storageKey: string, container: string): Promise<string> {
   const ext = path.extname(storageKey);
-  // 容器内的临时文件名（用 lo-src- 前缀避免和原文件名冲突）
   const containerSrc = `/tmp/lo-src-${Date.now()}${ext}`;
   const containerOutDir = "/tmp";
-  // 主机上的目标路径
   const destPath = getCachePath(storageKey);
 
   try {
-    // 1. 把源文件拷到容器内
     await execAsync(`docker cp "${srcFile}" ${container}:${containerSrc}`, { timeout: 30000 });
-
-    // 2. 在容器内转 PDF
     const convertCmd = `docker exec ${container} soffice --headless --norestore --nologo --nofirststartwizard --invisible --convert-to pdf --outdir ${containerOutDir} ${containerSrc}`;
-    console.log("[convert] executing:", convertCmd);
-    const { stdout, stderr } = await execAsync(convertCmd, {
-      timeout: 60000,
-      maxBuffer: 10 * 1024 * 1024,
-    });
-    if (stderr && !stderr.includes("Warning")) {
-      console.warn("[convert] stderr:", stderr);
-    }
-    if (stdout) {
-      console.log("[convert] stdout:", stdout);
-    }
-
-    // 3. 容器内实际生成的 PDF 路径（soffice 用源文件 basename + .pdf）
+    const { stdout, stderr } = await execAsync(convertCmd, { timeout: 60000, maxBuffer: 10 * 1024 * 1024 });
+    if (stderr && !stderr.includes("Warning")) console.warn("[convert] stderr:", stderr);
     const actualPdfInContainer = containerSrc.replace(/\.[^.]+$/, ".pdf");
-    console.log("[convert] expecting PDF at:", actualPdfInContainer);
-
-    // 4. 拷回主机
     await execAsync(`docker cp ${container}:${actualPdfInContainer} "${destPath}"`, { timeout: 30000 });
-
     return destPath;
-  } catch (err: any) {
-    console.error("[convert] error:", err?.message || err);
-    throw new Error(`Office 转换 PDF 失败: ${err?.message || err}`);
   } finally {
-    // 5. 清理容器内临时文件
     try {
       await execAsync(`docker exec ${container} rm -f ${containerSrc} ${containerSrc.replace(/\.[^.]+$/, ".pdf")} 2>/dev/null`);
-    } catch {
-      // ignore
-    }
+    } catch { /* ignore */ }
   }
+}
+
+async function convertDocxToHtml(filePath: string, displayName: string): Promise<string> {
+  const buffer = await readFile(filePath);
+  const result = await mammoth.convertToHtml({ buffer });
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${displayName}</title>
+    <style>
+      body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;max-width:900px;margin:20px auto;padding:0 20px;color:#333;line-height:1.8}
+      h1,h2,h3{color:#1e3a5f} table{border-collapse:collapse;width:100%} td,th{border:1px solid #ddd;padding:8px}
+      img{max-width:100%} pre{background:#f5f5f5;padding:12px;border-radius:4px;overflow-x:auto}
+    </style></head><body>${result.value}</body></html>`;
+}
+
+async function convertExcelToHtml(filePath: string, displayName: string): Promise<string> {
+  const buffer = await readFile(filePath);
+  const workbook = XLSX.read(buffer, { type: "buffer" });
+  const sheetNames = workbook.SheetNames;
+  let tablesHtml = "";
+
+  for (const sheetName of sheetNames) {
+    const worksheet = workbook.Sheets[sheetName];
+    const rows: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1, defval: "" });
+    
+    if (rows.length === 0) {
+      tablesHtml += `<div class="sheet"><h3>${sheetName}</h3><p class="empty">（空表）</p></div>`;
+      continue;
+    }
+
+    const headerRow = rows[0];
+    const dataRows = rows.slice(1);
+
+    let html = '<table>';
+    html += '<thead><tr>';
+    for (const cell of headerRow) {
+      html += `<th>${String(cell ?? "")}</th>`;
+    }
+    html += '</tr></thead>';
+
+    html += '<tbody>';
+    for (const row of dataRows) {
+      html += '<tr>';
+      for (let c = 0; c < headerRow.length; c++) {
+        html += `<td>${String(row[c] ?? "")}</td>`;
+      }
+      html += '</tr>';
+    }
+    html += '</tbody></table>';
+
+    tablesHtml += `<div class="sheet"><h3>${sheetName}</h3>${html}</div>`;
+  }
+
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${displayName}</title>
+    <style>
+      body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;margin:0;padding:20px;background:#fff;color:#333}
+      .sheet{margin-bottom:30px} h3{color:#1e3a5f;margin-bottom:10px;border-bottom:2px solid #1e3a5f;padding-bottom:6px}
+      table{border-collapse:collapse;width:100%} td,th{border:1px solid #ccc;padding:6px 10px;font-size:13px}
+      th{background:#f0f4f8;font-weight:600} tr:nth-child(even){background:#fafafa}
+      .empty{color:#999;font-style:italic;padding:10px}
+    </style></head><body>${tablesHtml}</body></html>`;
+}
+
+function renderDownloadPage(displayName: string, storageKey: string, message: string): string {
+  const downloadUrl = `/api/documents/download/${encodeURIComponent(storageKey)}`;
+  return `<!DOCTYPE html><html><head><meta charset="utf-8"><title>${displayName}</title>
+    <style>
+      body{display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0;background:#f5f5f5;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif}
+      .card{background:#fff;border-radius:16px;padding:48px;text-align:center;box-shadow:0 4px 24px rgba(0,0,0,0.08);max-width:420px}
+      .icon{font-size:64px;margin-bottom:16px}
+      h2{color:#1e3a5f;margin:0 0 12px;font-size:20px}
+      p{color:#666;margin:0 0 24px;font-size:14px;line-height:1.6}
+      a{display:inline-block;padding:12px 32px;background:#1e3a5f;color:#fff;text-decoration:none;border-radius:8px;font-size:14px;font-weight:500}
+      a:hover{background:#2a4a73}
+    </style></head><body>
+      <div class="card">
+        <div class="icon">📄</div>
+        <h2>${displayName}</h2>
+        <p>${message}</p>
+        <a href="${downloadUrl}" download="${displayName}">下载文件</a>
+      </div>
+    </body></html>`;
 }
 
 export async function GET(
   request: NextRequest,
   { params }: { params: Promise<{ key: string }> }
 ) {
-  // 1. 鉴权
   const session = await getSessionFromRequest(request);
   if (!session) {
     return NextResponse.json({ message: "请先登录后再预览。" }, { status: 401 });
   }
 
-  // 2. 获取 storageKey
   const { key: rawKey } = await params;
   if (!rawKey) {
     return NextResponse.json({ message: "参数错误。" }, { status: 400 });
@@ -135,81 +180,120 @@ export async function GET(
 
   const storageKey = decodeURIComponent(rawKey);
 
-  // 3. 安全检查
   if (storageKey.includes("..") || storageKey.includes("/") || storageKey.includes("\\")) {
     return NextResponse.json({ message: "非法文件名。" }, { status: 400 });
   }
 
-  // 3.5 文档可见性权限检查
   const allowed = await canAccessDocument(storageKey, session.id, session.role);
   if (!allowed) {
     return NextResponse.json({ message: "无权访问此文档。" }, { status: 403 });
   }
 
   const ext = path.extname(storageKey).toLowerCase().replace(".", "");
+  const filePath = path.join(uploadDir, storageKey);
 
-  // 4. 如果不是 Office 文档，重定向到下载 API
+  if (!existsSync(filePath)) {
+    return NextResponse.json({ message: "文件不存在。" }, { status: 404 });
+  }
+
+  // 从数据库获取原始文件名
+  const [rows] = await getDb().execute<any[]>(
+    "SELECT name FROM documents WHERE storage_key = ? LIMIT 1",
+    [storageKey]
+  );
+  const displayName = rows[0]?.name || storageKey;
+
+  // 文本文件直接返回内容
+  if (NATIVE_TEXT_EXTS.includes(ext)) {
+    const text = (await readFile(filePath)).toString("utf-8");
+    return new NextResponse(text, {
+      status: 200,
+      headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "private, no-cache" },
+    });
+  }
+
+  // 非 Office 文件（图片、PDF、视频、音频等）重定向到下载 API 内联展示
   if (!OFFICE_EXTS.includes(ext)) {
     const downloadUrl = `/api/documents/download/${encodeURIComponent(storageKey)}?inline=1`;
     return NextResponse.redirect(new URL(downloadUrl, request.url));
   }
 
-  // 5. 查找 LibreOffice 容器
+  // Office 文档：优先尝试 LibreOffice，不可用时使用原生转换
   const container = await getContainerName();
-  if (!container) {
-    return NextResponse.json(
-      {
-        message: "未找到 LibreOffice 容器，无法在线预览 Office 文档。",
-        hint: "请确保 libreoffice docker 容器在运行：docker ps | grep libreoffice",
-      },
-      { status: 503 }
-    );
-  }
 
-  const filePath = path.join(uploadDir, storageKey);
-  if (!existsSync(filePath)) {
-    return NextResponse.json({ message: "文件不存在。" }, { status: 404 });
-  }
-
-  // 6. 检查缓存
-  mkdirSync(cacheDir, { recursive: true });
-  const cachePath = getCachePath(storageKey);
-
-  let pdfPath = cachePath;
-  if (!existsSync(cachePath)) {
-    // 7. 转换
-    console.log(`[preview] converting ${storageKey} via container ${container}...`);
+  if (container) {
+    // LibreOffice 可用，走 PDF 转换路径
     try {
-      pdfPath = await convertToPdf(filePath, storageKey, container);
+      mkdirSync(cacheDir, { recursive: true });
+      const cachePath = getCachePath(storageKey);
+      let pdfPath = cachePath;
+      if (!existsSync(cachePath)) {
+        pdfPath = await convertToPdf(filePath, storageKey, container);
+      }
+      if (existsSync(pdfPath)) {
+        const fileStat = statSync(pdfPath);
+        const stream = createReadStream(pdfPath);
+        const webStream = Readable.toWeb(stream) as ReadableStream;
+        return new NextResponse(webStream, {
+          status: 200,
+          headers: {
+            "Content-Type": "application/pdf",
+            "Content-Length": String(fileStat.size),
+            "Content-Disposition": `inline; filename="preview.pdf"`,
+            "Cache-Control": "public, max-age=3600",
+          },
+        });
+      }
     } catch (err: any) {
-      return NextResponse.json(
-        {
-          message: "Office 文档转换 PDF 失败。",
-          error: err?.message,
-        },
-        { status: 500 }
-      );
+      console.warn("[preview] LibreOffice conversion failed, falling back:", err?.message);
     }
-  } else {
-    console.log(`[preview] cache hit for ${storageKey}`);
   }
 
-  // 8. 流式返回 PDF
-  if (!existsSync(pdfPath)) {
-    return NextResponse.json({ message: "PDF 生成失败。" }, { status: 500 });
+  // ===== 原生降级转换 =====
+  // .docx → mammoth → HTML
+  if (NATIVE_DOCX_EXTS.includes(ext)) {
+    try {
+      const html = await convertDocxToHtml(filePath, displayName);
+      return new NextResponse(html, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-cache" },
+      });
+    } catch (err: any) {
+      const fallbackHtml = renderDownloadPage(displayName, storageKey, `Word 文档预览失败：${err?.message || "未知错误"}`);
+      return new NextResponse(fallbackHtml, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
   }
 
-  const fileStat = statSync(pdfPath);
-  const stream = createReadStream(pdfPath);
-  const webStream = Readable.toWeb(stream) as ReadableStream;
+  // .xlsx/.xls → xlsx → HTML
+  if (NATIVE_EXCEL_EXTS.includes(ext)) {
+    try {
+      const html = await convertExcelToHtml(filePath, displayName);
+      return new NextResponse(html, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "private, no-cache" },
+      });
+    } catch (err: any) {
+      const fallbackHtml = renderDownloadPage(displayName, storageKey, `Excel 表格预览失败：${err?.message || "未知错误"}`);
+      return new NextResponse(fallbackHtml, {
+        status: 200,
+        headers: { "Content-Type": "text/html; charset=utf-8" },
+      });
+    }
+  }
 
-  return new NextResponse(webStream, {
+  // .pptx/.ppt 及其他 Office 格式 → 显示下载页面
+  const fallbackHtml = renderDownloadPage(
+    displayName,
+    storageKey,
+    ext === "pptx" || ext === "ppt"
+      ? "PowerPoint 演示暂不支持在线预览，请下载后打开"
+      : `此 .${ext} 格式暂不支持在线预览，请下载后用对应软件打开`
+  );
+  return new NextResponse(fallbackHtml, {
     status: 200,
-    headers: {
-      "Content-Type": "application/pdf",
-      "Content-Length": String(fileStat.size),
-      "Content-Disposition": `inline; filename="preview.pdf"`,
-      "Cache-Control": "public, max-age=3600",
-    },
+    headers: { "Content-Type": "text/html; charset=utf-8" },
   });
 }

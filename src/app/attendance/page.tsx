@@ -62,12 +62,10 @@ export default function AttendancePage() {
       const response = await fetch("/api/attendance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "clockIn", workType: "office" }) });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        alert(`签到失败：${data.message || `HTTP ${response.status}`}`);
         return;
       }
       await loadRecords();
     } catch (error) {
-      alert(`签到异常：${(error as Error).message}`);
     }
   };
 
@@ -76,12 +74,10 @@ export default function AttendancePage() {
       const response = await fetch("/api/attendance", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "clockOut" }) });
       if (!response.ok) {
         const data = await response.json().catch(() => ({}));
-        alert(`签退失败：${data.message || `HTTP ${response.status}`}`);
         return;
       }
       await loadRecords();
     } catch (error) {
-      alert(`签退异常：${(error as Error).message}`);
     }
   };
 

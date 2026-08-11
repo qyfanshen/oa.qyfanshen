@@ -4,6 +4,7 @@ import type { RowDataPacket } from "mysql2";
 import { SESSION_COOKIE, readSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { buildSealSteps } from "@/lib/approval-flow";
+import { notifyApprovalApprovers } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 
@@ -78,5 +79,23 @@ export async function POST(request: NextRequest) {
   } finally {
     conn.release();
   }
+
+  // 通知整个审批流中的所有审批人（部门上级 + 管理层）
+  try {
+    await notifyApprovalApprovers(
+      steps,
+      {
+        type: "seal",
+        title: `${urgency === "urgent" ? "【紧急】" : ""}用章申请：${labels[type]} · ${session.name || "同事"}`,
+        content: `${session.name || "同事"}提交了${labels[type]}用章申请：文件《${documentName}》，${copies}份。事由：${purpose}`,
+        relatedUrl: `/approvals/${id}`,
+        relatedId: id,
+      },
+      employee
+    );
+  } catch (e) {
+    console.error("[seal POST] notify failed:", e);
+  }
+
   return NextResponse.json({ id }, { status: 201 });
 }

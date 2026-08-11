@@ -1,29 +1,23 @@
 # Contributing
 
-感谢你考虑为本项目做出贡献！
+Thanks for your interest in improving this project.
 
-## 提交流程
+## How to contribute
 
-1. Fork 本仓库
-2. 从 `main` 切出特性分支：`git checkout -b feat/<short-name>`
-3. 提交改动：建议使用中文提交信息，动词开头
-4. 推送分支：`git push origin feat/<short-name>`
-5. 在 Gitee / GitHub 发起 Pull Request，填写 `.github/PULL_REQUEST_TEMPLATE.md`
+1. Fork the repository and create a feature branch.
+2. Keep changes focused and follow the existing code style.
+3. Remove debug code (`console.log`, `var_dump`, etc.) before committing.
+4. Add or update comments for core functions and public APIs.
+5. Open a pull request with a clear description.
 
-## 提交规范
+## Issue reports
 
-- 提交粒度：一次提交只做一件事
-- 命名参考：`新增 xxx` / `修复 xxx` / `重构 xxx` / `docs: 更新 README`
-- 安全修复请加 `security:` 前缀
+Please use the issue templates and include:
+- Environment (OS, browser, or PHP/Node version)
+- Steps to reproduce
+- Expected vs actual behavior
+- Screenshots or logs if relevant
 
-## 代码风格
+## Code of conduct
 
-- PHP：遵循 PSR-12
-- JS/TS：遵循仓库现有 `.eslintrc` / `eslint.config.*`
-- HTML/CSS：缩进 2 空格，语义化标签
-
-## 行为准则
-
-- 尊重他人，友善沟通
-- 接受建设性意见
-- 以解决问题为导向
+Be respectful and constructive.

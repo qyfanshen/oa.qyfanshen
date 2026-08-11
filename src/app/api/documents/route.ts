@@ -5,9 +5,34 @@ import { NextRequest, NextResponse } from "next/server";
 import type { RowDataPacket } from "mysql2";
 import { getSessionFromRequest } from "@/lib/auth";
 import { getDb } from "@/lib/db";
+import {
+  createNotificationBatch,
+  getAllActiveUserIds,
+  resolveUserIdsByEmployeeIds,
+} from "@/lib/notifications";
 
 export const runtime = "nodejs";
 const uploadDir = path.join(process.cwd(), "uploads");
+
+const KNOWN_FILE_EXTS = new Set([
+  "pdf", "doc", "docx", "docm", "dot", "dotx",
+  "xls", "xlsx", "xlsm", "xlt", "xltx",
+  "ppt", "pptx", "pptm", "pot", "potx",
+  "txt", "md", "json", "csv", "xml", "html", "htm", "css", "js", "ts", "jsx", "tsx",
+  "jpg", "jpeg", "png", "gif", "webp", "bmp", "svg", "ico",
+  "zip", "rar", "7z", "tar", "gz",
+  "mp3", "mp4", "avi", "mov", "wav",
+  "wps", "et", "dps", "rtf", "odt", "ods", "odp",
+  "log", "yml", "yaml", "ini", "conf", "sh", "py", "java",
+]);
+
+function ensureExtension(name: string, ext: string): string {
+  const lastDot = name.lastIndexOf(".");
+  if (lastDot === -1) return `${name}${ext}`;
+  const candidate = name.slice(lastDot + 1).toLowerCase();
+  if (KNOWN_FILE_EXTS.has(candidate) && candidate.length <= 10) return name;
+  return `${name}${ext}`;
+}
 
 async function sessionFor(request: NextRequest) {
   return getSessionFromRequest(request);
@@ -80,7 +105,7 @@ export async function POST(request: NextRequest) {
   const baseName = path.basename(originalName, path.extname(originalName));
   const safeBaseName = baseName.replace(/[^\w\u4e00-\u9fa5.\-]/g, "_").slice(0, 100);
   const storageKey = `${Date.now()}-${randomBytes(5).toString("hex")}-${safeBaseName}${ext}`;
-  const displayName = title ? (/\.[a-zA-Z0-9]+$/.test(title) ? title : `${title}${ext}`) : `${safeBaseName}${ext}`;
+  const displayName = title ? ensureExtension(title, ext) : `${safeBaseName}${ext}`;
 
   await mkdir(uploadDir, { recursive: true });
   await writeFile(path.join(uploadDir, storageKey), Buffer.from(await file.arrayBuffer()));
@@ -108,6 +133,8 @@ export async function POST(request: NextRequest) {
     if (viewers.length > 0) {
       await db.query("INSERT INTO document_viewers (document_id, employee_id) VALUES ?", [viewers.map((empId) => [documentId, empId])]);
     }
+    // 文档更新：按可见范围通知（不主动通知上传者自己）
+    await notifyDocumentUpload(documentId, displayName, category, visibility, viewers, session.id, true);
     return NextResponse.json({ id: documentId, storageKey, name: displayName, visibility, viewers });
   }
 
@@ -119,5 +146,47 @@ export async function POST(request: NextRequest) {
   if (viewers.length > 0) {
     await db.query("INSERT INTO document_viewers (document_id, employee_id) VALUES ?", [viewers.map((empId) => [id, empId])]);
   }
+  // 文档上传：按可见范围通知（不主动通知上传者自己）
+  await notifyDocumentUpload(id, displayName, category, visibility, viewers, session.id, false);
   return NextResponse.json({ id, storageKey, name: displayName, visibility, viewers }, { status: 201 });
+}
+
+/**
+ * 文档上传/更新通知：
+ *   - 私密文档（visibility = 'private'，viewers 非空）→ 仅通知 viewers 对应的用户
+ *   - 公开文档（visibility = 'all'）→ 通知所有 active 用户
+ *   - 排除上传者自己（session.id）
+ */
+async function notifyDocumentUpload(
+  documentId: string,
+  displayName: string,
+  category: string,
+  visibility: string,
+  viewers: string[],
+  uploaderUserId: number,
+  isUpdate: boolean
+): Promise<void> {
+  try {
+    let recipientIds: number[] = [];
+    if (visibility === "private" && viewers.length > 0) {
+      recipientIds = await resolveUserIdsByEmployeeIds(viewers);
+    } else if (visibility === "all") {
+      recipientIds = await getAllActiveUserIds(uploaderUserId);
+    }
+    // 排除上传者
+    recipientIds = recipientIds.filter((uid) => uid !== uploaderUserId);
+    if (recipientIds.length === 0) return;
+    const action = isUpdate ? "更新了" : "上传了";
+    await createNotificationBatch(recipientIds, {
+      type: "document",
+      title: `文档${isUpdate ? "更新" : "上传"}：${displayName}`,
+      content: visibility === "private"
+        ? `私密文档《${displayName}》已${action}，分类：${category || "未分类"}，您有查看权限。`
+        : `公开文档《${displayName}》已${action}，分类：${category || "未分类"}。`,
+      relatedUrl: `/documents`,
+      relatedId: documentId,
+    });
+  } catch (e) {
+    console.error("[documents POST] notify failed:", e);
+  }
 }

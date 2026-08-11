@@ -101,7 +101,6 @@ export async function POST(request: NextRequest) {
     }
     const doc = docs[0];
 
-    console.log(`[ai/chat] parsing document ${doc.id}`);
     const parsed = await parseDocument(doc.storage_key);
     const chunks = chunkText(parsed.text, AI_CONFIG.chunking.maxChunkSize, AI_CONFIG.chunking.overlap);
 

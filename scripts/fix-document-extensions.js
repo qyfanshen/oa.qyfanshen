@@ -49,7 +49,6 @@ async function main() {
     charset: "utf8mb4",
   });
 
-  console.log("读取文档列表...");
   const [rows] = await db.execute(
     "SELECT id, name, storage_key FROM documents WHERE storage_key IS NOT NULL AND storage_key != ''"
   );
@@ -60,7 +59,6 @@ async function main() {
     const correctExt = getExtFromStorageKey(storageKey);
 
     if (!correctExt) {
-      console.log(`  跳过 ${id}: storage_key 无有效扩展名`);
       continue;
     }
 
@@ -72,12 +70,10 @@ async function main() {
       ? name
       : `${name}.${correctExt}`;
 
-    console.log(`  修复 ${id}: "${name}" → "${newName}" (ext=${correctExt})`);
     await db.execute("UPDATE documents SET name = ? WHERE id = ?", [newName, id]);
     fixed++;
   }
 
-  console.log(`\n完成！共修复 ${fixed} 条记录。`);
   await db.end();
 }
 

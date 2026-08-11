@@ -4,6 +4,7 @@ import type { RowDataPacket } from "mysql2";
 import { getSessionFromRequest } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { buildLeaveSteps } from "@/lib/approval-flow";
+import { notifyApprovalApprovers } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 
@@ -76,5 +77,23 @@ export async function POST(request: NextRequest) {
   } finally {
     conn.release();
   }
+
+  // 通知整个审批流中的所有审批人（部门上级 + 管理层）
+  try {
+    await notifyApprovalApprovers(
+      steps,
+      {
+        type: "leave",
+        title: `请假申请：${labels[type]} · ${session.name || "同事"}`,
+        content: `${session.name || "同事"}提交了${labels[type]}申请：${startDate} 至 ${endDate}，共 ${days} 天。原因：${reason}`,
+        relatedUrl: `/approvals/${id}`,
+        relatedId: id,
+      },
+      employee
+    );
+  } catch (e) {
+    console.error("[leave POST] notify failed:", e);
+  }
+
   return NextResponse.json({ id }, { status: 201 });
 }

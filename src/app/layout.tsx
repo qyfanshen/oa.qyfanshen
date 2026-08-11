@@ -1,3 +1,7 @@
+/**
+ * layout.tsx — oa 核心入口
+ * 初始化应用并处理主流程。修改前请阅读 CONTRIBUTING.md。
+ */
 "use client";
 
 import "./globals.css";

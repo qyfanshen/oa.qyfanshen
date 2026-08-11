@@ -81,17 +81,13 @@ async function main() {
 
   let conn;
   try {
-    console.log("[init-ai] connecting to MySQL...");
     conn = await mysql.createConnection({ host, port, user, password, database, charset: "utf8mb4" });
-    console.log("[init-ai] connected, creating tables...");
 
     for (const sql of TABLES) {
       await conn.execute(sql);
       const m = sql.match(/CREATE TABLE IF NOT EXISTS (\w+)/);
-      console.log(`[init-ai] ✓ ${m ? m[1] : "table"} ready`);
     }
 
-    console.log("[init-ai] all tables created successfully");
   } catch (err) {
     console.error("[init-ai] failed:", err.message);
     process.exit(1);

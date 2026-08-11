@@ -6,6 +6,7 @@ import type { RowDataPacket } from "mysql2";
 import { SESSION_COOKIE, readSession } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { buildExpenseSteps } from "@/lib/approval-flow";
+import { notifyApprovalApprovers } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 const uploadDir = path.join(process.cwd(), "uploads", "expenses");
@@ -111,5 +112,23 @@ export async function POST(request: NextRequest) {
   } finally {
     conn.release();
   }
+
+  // 通知整个审批流中的所有审批人（部门上级 + 管理层）
+  try {
+    await notifyApprovalApprovers(
+      steps,
+      {
+        type: "expense",
+        title: `报销申请：${labels[type]} · ¥${amount.toFixed(2)} · ${session.name || "同事"}`,
+        content: `${session.name || "同事"}提交了${labels[type]}报销申请：${date}，金额 ¥${amount.toFixed(2)}。说明：${description}`,
+        relatedUrl: `/approvals/${id}`,
+        relatedId: id,
+      },
+      employee
+    );
+  } catch (e) {
+    console.error("[expenses POST] notify failed:", e);
+  }
+
   return NextResponse.json({ id }, { status: 201 });
 }

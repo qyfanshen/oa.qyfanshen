@@ -181,35 +181,55 @@ export async function insertMessage(input: {
   return getMessageById(id) as Promise<any>;
 }
 
-/** 查单条消息（含发送人信息） */
-export async function getMessageById(id: string) {
+/** 查单条消息（含发送人信息）。传入 viewerId 时过滤掉该用户已单向删除的消息 */
+export async function getMessageById(id: string, viewerId?: number) {
+  const params: (string | number)[] = [id];
+  let viewerFilter = "";
+  if (typeof viewerId === "number") {
+    viewerFilter = " AND NOT EXISTS (SELECT 1 FROM chat_message_deletions d WHERE d.message_id = m.id AND d.user_id = ?)";
+    params.push(viewerId);
+  }
   const [rows] = await getDb().execute<RowDataPacket[]>(
     `SELECT m.id, m.conversation_id AS conversationId, m.sender_id AS senderId, u.name AS senderName,
             m.type, m.content, m.file_name AS fileName, m.file_size AS fileSize, m.file_url AS fileUrl,
             m.recalled, DATE_FORMAT(m.created_at, '%Y-%m-%d %H:%i:%s') AS createdAt
      FROM chat_messages m LEFT JOIN users u ON u.id = m.sender_id
-     WHERE m.id = ? LIMIT 1`,
-    [id]
+     WHERE m.id = ?${viewerFilter} LIMIT 1`,
+    params
   );
   return rows[0];
 }
 
-/** 会话列表（含最后一条消息 + 未读数） */
-export async function listConversations(userId: number) {
+/** 会话列表（含最后一条消息 + 未读数）。viewerId 用于过滤该用户已单向删除的消息 */
+export async function listConversations(userId: number, viewerId?: number) {
+  // lastMessage/lastTime/unread 都按 viewer 视角过滤掉已删除的消息
+  const vid = typeof viewerId === "number" ? viewerId : userId;
+  const deletedFilter = "AND NOT EXISTS (SELECT 1 FROM chat_message_deletions d WHERE d.message_id = m.id AND d.user_id = ?)";
+
+  // 占位符顺序：
+  // 1 userId (peerName: cm2.user_id != ?)
+  // 2 vid   (lastMessage 子查询)
+  // 3 vid   (lastTime 子查询)
+  // 4 userId (unread: m.sender_id != ?)
+  // 5 vid   (unread: deletedFilter 内)
+  // 6 vid   (lastMessageAt 子查询)
+  // 7 userId (WHERE cm.user_id = ?)
+  // 8 vid   (ORDER BY 内 deletedFilter)
   const [rows] = await getDb().execute<RowDataPacket[]>(
     `SELECT c.id, c.type, c.name, c.group_key AS groupKey,
             (SELECT u.name FROM chat_conversation_members cm2
              JOIN users u ON u.id = cm2.user_id
              WHERE cm2.conversation_id = c.id AND cm2.user_id != ?
              ORDER BY cm2.joined_at LIMIT 1) AS peerName,
-            (SELECT m.content FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS lastMessage,
-            (SELECT DATE_FORMAT(m.created_at, '%Y-%m-%d %H:%i:%s') FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1) AS lastTime,
-            (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > COALESCE(cm.last_read_at, '1970-01-01')) AS unread
+            (SELECT m.content FROM chat_messages m WHERE m.conversation_id = c.id ${deletedFilter} ORDER BY m.created_at DESC LIMIT 1) AS lastMessage,
+            (SELECT DATE_FORMAT(m.created_at, '%Y-%m-%d %H:%i:%s') FROM chat_messages m WHERE m.conversation_id = c.id ${deletedFilter} ORDER BY m.created_at DESC LIMIT 1) AS lastTime,
+            (SELECT COUNT(*) FROM chat_messages m WHERE m.conversation_id = c.id AND m.sender_id != ? AND m.created_at > COALESCE(cm.last_read_at, '1970-01-01') ${deletedFilter}) AS unread,
+            (SELECT m.created_at FROM chat_messages m WHERE m.conversation_id = c.id ${deletedFilter} ORDER BY m.created_at DESC LIMIT 1) AS lastMessageAt
      FROM chat_conversation_members cm
      JOIN chat_conversations c ON c.id = cm.conversation_id
      WHERE cm.user_id = ?
-     ORDER BY COALESCE((SELECT m.created_at FROM chat_messages m WHERE m.conversation_id = c.id ORDER BY m.created_at DESC LIMIT 1), c.created_at) DESC`,
-    [userId, userId, userId]
+     ORDER BY COALESCE((SELECT m.created_at FROM chat_messages m WHERE m.conversation_id = c.id ${deletedFilter} ORDER BY m.created_at DESC LIMIT 1), c.created_at) DESC`,
+    [userId, vid, vid, userId, vid, vid, userId, vid]
   );
   return rows.map((r) => ({
     ...r,
@@ -253,20 +273,24 @@ export async function conversationDetail(
   };
 }
 
-/** 拉取会话消息（分页，倒序翻页） */
-export async function listMessages(conversationId: string, beforeId?: string, limit = 50) {
+/** 拉取会话消息（分页，倒序翻页）。viewerId 用于过滤该用户已单向删除的消息 */
+export async function listMessages(conversationId: string, viewerId?: number, beforeId?: string, limit = 50) {
+  const safeLimit = Math.min(Math.max(Number(limit) || 50, 1), 100);
   let sql = `SELECT m.id, m.conversation_id AS conversationId, m.sender_id AS senderId, u.name AS senderName,
                     m.type, m.content, m.file_name AS fileName, m.file_size AS fileSize, m.file_url AS fileUrl,
                     m.recalled, DATE_FORMAT(m.created_at, '%Y-%m-%d %H:%i:%s') AS createdAt
              FROM chat_messages m LEFT JOIN users u ON u.id = m.sender_id
              WHERE m.conversation_id = ?`;
   const params: (string | number)[] = [conversationId];
+  if (typeof viewerId === "number") {
+    sql += " AND NOT EXISTS (SELECT 1 FROM chat_message_deletions d WHERE d.message_id = m.id AND d.user_id = ?)";
+    params.push(viewerId);
+  }
   if (beforeId) {
     sql += " AND m.created_at < (SELECT created_at FROM chat_messages WHERE id = ?)";
     params.push(beforeId);
   }
-  sql += " ORDER BY m.created_at DESC LIMIT ?";
-  params.push(limit);
+  sql += ` ORDER BY m.created_at DESC LIMIT ${safeLimit}`;
   const [rows] = await getDb().execute<RowDataPacket[]>(sql, params);
   return rows.reverse();
 }
@@ -312,11 +336,11 @@ export async function getMessageForAction(messageId: string): Promise<{
   };
 }
 
-/** 物理删除消息 */
-export async function deleteMessage(messageId: string): Promise<boolean> {
+/** 单向删除：只对当前用户隐藏消息，其他人仍可见。返回是否首次写入（true=本次删除成功，false=此前已删除） */
+export async function deleteMessageForUser(messageId: string, userId: number): Promise<boolean> {
   const [result] = await getDb().execute<ResultSetHeader>(
-    "DELETE FROM chat_messages WHERE id = ?",
-    [messageId]
+    "INSERT IGNORE INTO chat_message_deletions (user_id, message_id) VALUES (?, ?)",
+    [userId, messageId]
   );
   return result.affectedRows > 0;
 }

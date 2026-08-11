@@ -55,9 +55,17 @@ const OFFICE_EXTS = [
   "rtf", "mht", "mhtml", "epub",
 ];
 
+/** 从文件名或 storageKey 提取扩展名（优先使用 storageKey，避免版本号中的点号误判） */
+export function getFileExt(name: string, storageKey?: string): string {
+  const source = storageKey || name;
+  const idx = source.lastIndexOf(".");
+  if (idx === -1) return "";
+  return source.slice(idx + 1).toLowerCase().trim();
+}
+
 /** 判断文档是否支持 AI 功能（仅 PDF / Office） */
-export function isAiSupported(name: string): boolean {
-  const ext = (name.split(".").pop()?.toLowerCase() || "").trim();
+export function isAiSupported(name: string, storageKey?: string): boolean {
+  const ext = getFileExt(name, storageKey);
   return ext === "pdf" || OFFICE_EXTS.includes(ext);
 }
 
@@ -67,7 +75,7 @@ export default function DocumentPreview({ item, onClose }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
 
-  const ext = (item.name.split(".").pop()?.toLowerCase() || "").trim();
+  const ext = getFileExt(item.name, item.storageKey);
   const isImage = IMAGE_EXTS.includes(ext);
   const isPdf = ext === "pdf";
   const isVideo = VIDEO_EXTS.includes(ext);
@@ -161,8 +169,11 @@ export function DocumentViewer({
   const [innerLoading, setInnerLoading] = useState(false);
   const [innerError, setInnerError] = useState<string | null>(null);
   const [zoom, setZoom] = useState(1);
+  const [officePreviewReady, setOfficePreviewReady] = useState(false);
+  const [officePreviewError, setOfficePreviewError] = useState<string | null>(null);
+  const [previewTs, setPreviewTs] = useState(Date.now());
 
-  const ext = (item.name.split(".").pop()?.toLowerCase() || "").trim();
+  const ext = getFileExt(item.name, item.storageKey);
   const isImage = IMAGE_EXTS.includes(ext);
   const isPdf = ext === "pdf";
   const isVideo = VIDEO_EXTS.includes(ext);
@@ -177,12 +188,15 @@ export function DocumentViewer({
     ? `/api/documents/download/${encodeURIComponent(item.storageKey)}`
     : "";
   const previewUrl = item.storageKey
-    ? `/api/documents/preview/${encodeURIComponent(item.storageKey)}`
+    ? `/api/documents/preview/${encodeURIComponent(item.storageKey)}?t=${previewTs}`
     : "";
 
   useEffect(() => {
     setZoom(1);
     setContent(null);
+    setOfficePreviewReady(false);
+    setOfficePreviewError(null);
+    setPreviewTs(Date.now());
     if (isText && item.storageKey) {
       setInnerLoading(true);
       setInnerError(null);
@@ -199,12 +213,34 @@ export function DocumentViewer({
           setInnerError("无法读取文件内容");
           setInnerLoading(false);
         });
+    } else if (isOffice && item.storageKey) {
+      setInnerLoading(true);
+      // 预检查预览 API 是否可用
+      fetch(previewUrl, { method: "HEAD" })
+        .then((r) => {
+          if (!r.ok) throw new Error(`预览不可用 (${r.status})`);
+          setOfficePreviewReady(true);
+          setInnerLoading(false);
+        })
+        .catch((e) => {
+          // HEAD 可能不被支持，直接尝试 GET
+          fetch(previewUrl)
+            .then((r) => {
+              if (!r.ok) throw new Error(`预览不可用 (${r.status})`);
+              setOfficePreviewReady(true);
+              setInnerLoading(false);
+            })
+            .catch(() => {
+              setOfficePreviewError("文档预览加载失败，请尝试下载文件");
+              setInnerLoading(false);
+            });
+        });
     } else {
       setInnerLoading(false);
       setInnerError(null);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [item, isText]);
+  }, [item, isText, isOffice]);
 
   const isLoading = loading || innerLoading;
   const hasError = error || innerError;
@@ -235,7 +271,25 @@ export function DocumentViewer({
       ) : isPdf ? (
         <iframe src={`${fileUrl}#toolbar=1&navpanes=1`} className="h-full w-full border-0" title={item.name} />
       ) : isOffice ? (
-        <iframe src={previewUrl} className="h-full w-full border-0" title={item.name} />
+        officePreviewError ? (
+          <div className="flex h-full items-center justify-center p-8">
+            <div className="w-full max-w-md rounded-2xl bg-white p-8 shadow-lg text-center">
+              <div className="mb-4 text-6xl">📄</div>
+              <h4 className="mb-2 text-lg font-semibold text-gray-800">{item.name}</h4>
+              <p className="mb-4 text-sm text-red-500">{officePreviewError}</p>
+              <a href={downloadUrl} download={item.name} className="inline-block rounded-lg bg-[#1e3a5f] px-6 py-3 text-sm font-medium text-white hover:bg-[#2a4a73]">下载文件</a>
+            </div>
+          </div>
+        ) : officePreviewReady ? (
+          <iframe src={previewUrl} className="h-full w-full border-0 bg-white" title={item.name} />
+        ) : (
+          <div className="flex h-full items-center justify-center">
+            <div className="text-center">
+              <div className="mx-auto mb-4 h-10 w-10 animate-spin rounded-full border-4 border-gray-200 border-t-[#1e3a5f]"></div>
+              <p className="text-sm text-gray-500">正在加载预览...</p>
+            </div>
+          </div>
+        )
       ) : isVideo ? (
         <div className="flex h-full items-center justify-center bg-black p-4">
           <video controls className="max-h-full max-w-full rounded-lg shadow-2xl" preload="metadata">
@@ -274,7 +328,7 @@ export function DocumentAiPanel({ item }: { item: DocumentItem }) {
     setError(null);
   }, [item.id]);
 
-  if (!isAiSupported(item.name)) {
+  if (!isAiSupported(item.name, item.storageKey)) {
     return (
       <div className="flex flex-1 items-center justify-center p-6">
         <div className="text-center">
@@ -290,7 +344,7 @@ export function DocumentAiPanel({ item }: { item: DocumentItem }) {
       {/* 标签栏 */}
       <div className="shrink-0 bg-gradient-to-r from-white via-gray-50/60 to-white px-3 py-2.5">
         <div className="flex items-center gap-1 rounded-xl bg-gray-100/90 p-1">
-          <TabButton small active={activeTab === "view"} onClick={() => setActiveTab("view")} icon="📄" label="阅读" />
+          <TabButton small active={activeTab === "view"} onClick={() => setActiveTab("view")} icon="📋" label="导读摘要" />
           <TabButton small active={activeTab === "mindmap"} onClick={() => setActiveTab("mindmap")} icon="🧠" label="思维导图" />
           <TabButton small active={activeTab === "chat"} onClick={() => setActiveTab("chat")} icon="💬" label="AI提问" />
         </div>
@@ -298,7 +352,7 @@ export function DocumentAiPanel({ item }: { item: DocumentItem }) {
       {/* 内容区 */}
       <div className="min-h-0 flex-1 bg-gradient-to-b from-gray-50/80 to-gray-100/60">
         {activeTab === "view" ? (
-          <DocumentViewer item={item} loading={loading} error={error} />
+          <SummaryTab documentId={item.id} documentName={item.name} />
         ) : activeTab === "mindmap" ? (
           <MindmapTab documentId={item.id} documentName={item.name} />
         ) : (

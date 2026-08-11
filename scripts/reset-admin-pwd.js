@@ -10,12 +10,10 @@ async function main() {
   });
 
   const [rows] = await conn.execute("SELECT id, username, password_hash FROM users WHERE username = ?", ["fanshen_superadmin"]);
-  console.log("用户:", JSON.stringify(rows, null, 2));
 
   if (rows.length > 0) {
     const hash = "$2b$12$FXyAn07Vy8e/tJTyqCv1n.q/d6hEPwpIwngvhmG3UPiSgbWVi0DR.";
     await conn.execute("UPDATE users SET password_hash = ? WHERE id = ?", [hash, rows[0].id]);
-    console.log("密码已重置为: test123456");
   }
 
   await conn.end();

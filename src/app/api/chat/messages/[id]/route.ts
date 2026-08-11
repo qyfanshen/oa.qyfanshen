@@ -1,12 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@/lib/auth";
-import { getMessageForAction, deleteMessage } from "@/lib/chat";
-import { getDb } from "@/lib/db";
-import type { RowDataPacket } from "mysql2";
+import { getMessageForAction, deleteMessageForUser } from "@/lib/chat";
 
 export const runtime = "nodejs";
 
-// DELETE /api/chat/messages/[id]  物理删除消息（仅发送者或超管）
+// DELETE /api/chat/messages/[id]  单向删除消息（仅对自己隐藏，不影响他人）
 export async function DELETE(
   _request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
@@ -24,24 +22,7 @@ export async function DELETE(
     return NextResponse.json({ message: "无权删除此消息" }, { status: 403 });
   }
 
-  const ok = await deleteMessage(id);
-  if (!ok) return NextResponse.json({ message: "删除失败" }, { status: 500 });
-
-  // 通过 WS 广播删除事件
-  pushWsEvent(msg.conversationId, { type: "message_deleted", messageId: id });
-
-  return NextResponse.json({ ok: true, messageId: id });
-}
-
-function pushWsEvent(conversationId: string, payload: any) {
-  const wsPort = process.env.CHAT_WS_PORT || "3002";
-  const url = `http://127.0.0.1:${wsPort}/bridge`;
-  try {
-    fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ conversationId, event: payload }),
-      signal: AbortSignal.timeout(3000),
-    }).catch(() => {});
-  } catch {}
+  const ok = await deleteMessageForUser(id, session.id);
+  // 不广播 WS：其他人仍可见原始消息（单向删除语义）
+  return NextResponse.json({ ok: true, messageId: id, alreadyDeleted: !ok });
 }

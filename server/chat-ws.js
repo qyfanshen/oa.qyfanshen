@@ -217,5 +217,4 @@ function extractCookie(header) {
 }
 
 bridgeServer.listen(PORT, () => {
-  console.log(`[chat-ws] WebSocket 服务已启动: ws://0.0.0.0:${PORT}/chat-ws`);
 });

@@ -29,6 +29,9 @@ export default function DocumentsPage() {
   const [selectedViewers, setSelectedViewers] = useState<string[]>([]);
   const [showViewerPicker, setShowViewerPicker] = useState(false);
   const [message, setMessage] = useState("");
+  // 当前用户角色（用于控制删除按钮可见性）
+  const [myRole, setMyRole] = useState<string | null>(null);
+  const canManage = myRole === "admin" || myRole === "superadmin" || myRole === "manager";
 
   const load = async () => {
     const [documentResponse, empResponse] = await Promise.all([
@@ -46,6 +49,11 @@ export default function DocumentsPage() {
   };
   useEffect(() => {
     void load();
+    // 取当前用户角色（用于管理层删除按钮）
+    fetch("/api/auth/me", { cache: "no-store" })
+      .then((r) => r.json())
+      .then((d) => setMyRole(d?.user?.role ?? null))
+      .catch(() => setMyRole(null));
   }, []);
 
   useEffect(() => {
@@ -110,6 +118,22 @@ export default function DocumentsPage() {
       a.click();
       document.body.removeChild(a);
     }
+  };
+
+  // 删除文档（管理层）
+  const remove = async (item: DocumentItem) => {
+    if (!confirm(`确定删除文档《${item.name}》？\n此操作不可恢复（管理层操作）`)) return;
+    const res = await fetch(`/api/documents/${encodeURIComponent(item.id)}`, { method: "DELETE" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      setMessage(data.message || "删除失败");
+      setTimeout(() => setMessage(""), 3000);
+      return;
+    }
+    setMessage(`已删除：${item.name}`);
+    setTimeout(() => setMessage(""), 3000);
+    if (selectedId === item.id) setSelectedId(null);
+    await load();
   };
 
   // ===== 左右栏拖拽拉伸（增量模式：宽度 = 起始宽度 + 鼠标位移，严格跟手） =====
@@ -202,7 +226,12 @@ export default function DocumentsPage() {
               }`}
             >
               <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-[#1e3a5f]/10 text-[10px] font-bold text-[#1e3a5f]">
-                {item.name.split(".").pop()?.toUpperCase().slice(0, 3) || "DOC"}
+                {(() => {
+                  const src = item.storageKey || item.name;
+                  const idx = src.lastIndexOf(".");
+                  const ext = idx !== -1 ? src.slice(idx + 1).toUpperCase().slice(0, 3) : "DOC";
+                  return ext || "DOC";
+                })()}
               </div>
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-gray-700" title={item.name}>
@@ -254,7 +283,7 @@ export default function DocumentsPage() {
                 </p>
               </div>
               <div className="flex shrink-0 items-center gap-2">
-                {isAiSupported(selected.name) && selected.storageKey && (
+                {isAiSupported(selected.name, selected.storageKey) && selected.storageKey && (
                   <button
                     onClick={() => setShowAiModal(true)}
                     className="rounded-lg border border-purple-200 bg-purple-50 px-3 py-1.5 text-xs font-medium text-purple-600 transition-colors hover:bg-purple-100 lg:hidden"
@@ -270,6 +299,15 @@ export default function DocumentsPage() {
                   >
                     下载
                   </a>
+                )}
+                {canManage && (
+                  <button
+                    onClick={() => remove(selected)}
+                    title="删除文档（仅管理层）"
+                    className="rounded-lg border border-red-200 bg-red-50 px-4 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-100"
+                  >
+                    删除
+                  </button>
                 )}
               </div>
             </div>

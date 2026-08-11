@@ -48,7 +48,6 @@ async function main() {
     );
     if (openidCols.length === 0) {
       await connection.execute("ALTER TABLE users ADD COLUMN openid VARCHAR(64) DEFAULT NULL AFTER email, ADD UNIQUE KEY uq_users_openid (openid)");
-      console.log("users 表已新增 openid 字段（微信登录绑定）。");
     }
     const hash = await bcrypt.hash(password, 12);
     await connection.execute(
@@ -66,11 +65,8 @@ async function main() {
         "INSERT INTO users (username, name, password_hash, role) VALUES (?, '测试员工', ?, 'employee') ON DUPLICATE KEY UPDATE name = VALUES(name), password_hash = VALUES(password_hash), role = 'employee', status = 'active'",
         [testUsername, testHash]
       );
-      console.log(`测试账号 ${testUsername} 已准备完成（建议生产环境初始化后立即删除）。`);
     } else {
-      console.log("未设置 TEST_EMPLOYEE_USERNAME / TEST_EMPLOYEE_PASSWORD，跳过测试账号创建。");
     }
-    console.log(`管理员账号 ${username} 已准备完成。`);
   } finally {
     await connection.end();
   }

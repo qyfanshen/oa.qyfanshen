@@ -81,7 +81,6 @@ export async function POST(request: NextRequest) {
 
     const truncated = parsed.text.slice(0, 8000);
 
-    console.log(`[ai/mindmap] calling LLM for ${doc.id}`);
     const resp = await chat({
       messages: [
         { role: "system", content: PROMPTS.mindmap(doc.name) },

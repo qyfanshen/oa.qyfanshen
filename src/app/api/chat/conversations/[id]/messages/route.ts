@@ -19,6 +19,6 @@ export async function GET(
 
   const before = request.nextUrl.searchParams.get("before") || undefined;
   const limit = Math.min(Math.max(Number(request.nextUrl.searchParams.get("limit") || 50), 1), 100);
-  const messages = await listMessages(id, before, limit);
+  const messages = await listMessages(id, session.id, before, limit);
   return NextResponse.json({ messages, conversation: detail });
 }

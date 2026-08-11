@@ -8,6 +8,6 @@ export const runtime = "nodejs";
 export async function GET(request: NextRequest) {
   const session = await getSessionFromRequest(request);
   if (!session) return NextResponse.json({ message: "请先登录" }, { status: 401 });
-  const conversations = await listConversations(session.id);
+  const conversations = await listConversations(session.id, session.id);
   return NextResponse.json({ conversations });
 }

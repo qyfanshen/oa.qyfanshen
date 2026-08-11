@@ -167,7 +167,6 @@ async function extractOffice(filePath: string): Promise<string> {
   // .docx 且 mammoth 可用 → 纯 JS 解析
   if (MAMMOTH_EXTS.includes(ext) && isMammothAvailable()) {
     try {
-      console.log(`[parser] using mammoth for ${ext}`);
       return await extractDocx(filePath);
     } catch (err: any) {
       console.warn(`[parser] mammoth failed: ${err.message}, falling back to docker`);
@@ -177,7 +176,6 @@ async function extractOffice(filePath: string): Promise<string> {
   // 尝试 Docker 路径
   if (await isDockerAvailable()) {
     try {
-      console.log(`[parser] using docker libreoffice for ${ext}`);
       return await extractOfficeViaDocker(filePath);
     } catch (err: any) {
       console.warn(`[parser] docker libreoffice failed: ${err.message}`);

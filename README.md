@@ -1,307 +1,87 @@
-# Fanshen OA
+# 梵燊 OA 部署包（2026-08-11）
 
-> AI-Powered Office Automation for Fanshen Group
+本部署包包含本次在本地修改的全部源码文件与数据库迁移脚本，用于发布到生产服务器（宝塔面板）。
 
-> 🚀 **[Live Demo](https://oa.qyfanshen.com)** · 📚 **[Docs](docs/)** · 📋 **[Quick Start](docs/QUICKSTART.md)** · 🐛 **[Report Bug](https://github.com/qyfanshen/oa.qyfanshen/issues)** · ⭐ **[Star](https://github.com/qyfanshen/oa.qyfanshen)**
+## 包含的变更
 
-![preview](screenshots/preview.png)
-<p align="center">
-  <a href="https://github.com/qyfanshen/oa.qyfanshen"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
-  <a href="https://github.com/qyfanshen/oa.qyfanshen/actions"><img src="https://img.shields.io/github/actions/workflow/status/qyfanshen/oa.qyfanshen/ci.yml?branch=master&label=CI" alt="CI"></a>
-  <a href="https://img.shields.io/github/languages/code-size/qyfanshen/oa.qyfanshen"><img src="https://img.shields.io/github/languages/code-size/qyfanshen/oa.qyfanshen" alt="Code size"></a>
-  <a href="https://github.com/qyfanshen/oa.qyfanshen/issues"><img src="https://img.shields.io/github/issues/qyfanshen/oa.qyfanshen" alt="Issues"></a>
-  <a href="https://github.com/qyfanshen/oa.qyfanshen/stargazers"><img src="https://img.shields.io/github/stars/qyfanshen/oa.qyfanshen?style=social" alt="Stars"></a>
-</p>
+| 模块 | 变更 | 涉及文件 |
+|------|------|---------|
+| 登录 | 移除 5次/15分钟 登录失败限速 | `src/app/api/auth/login/route.ts` |
+| 聊天 | 消息删除改为**单向删除**（仅对自己隐藏，对方仍可见） | `src/lib/chat.ts`、`src/app/api/chat/messages/[id]/route.ts`、`src/app/api/chat/conversations/[id]/messages/route.ts`、`src/app/api/chat/conversations/route.ts` |
+| 聊天 | 新增会话右键 **"清空聊天记录"**（单向，仅对自己隐藏） | `src/app/api/chat/conversations/[id]/clear/route.ts`（新增）、`src/lib/chat.ts` |
+| 聊天 | 删除消息不再弹确认框，点击即删 | `src/app/chat/page.tsx` |
+| 文档 | 新增 **管理层删除文档** 接口（admin/superadmin/manager 可删任意，上传者可删自己） | `src/app/api/documents/[id]/route.ts`（新增） |
+| 文档 | 前端管理层显示"删除"按钮 | `src/app/documents/page.tsx` |
 
----
+## 部署步骤
 
-**Fanshen OA** is an AI-powered office automation system (Next.js 16) — document analysis with DeepSeek, attendance, approvals and announcements in one app.
-
-[English](README.md) | [中文](README.zh.md)
-
-## Key Scenarios
-
-- **📄 AI document analysis** — Upload PDF/Word/Markdown — get summary, mind map and Q&A via DeepSeek.
-- **👤 Employee self-service** — Attendance, approvals, announcements and chat in one app.
-- **🔐 Secure auth** — JWT-protected routes with MySQL persistence and role-based access.
-
-## Features
-
-### Core Features
-- AI document analysis: summary, mind map (markmap), question answering via DeepSeek
-- Multi-format document parsing: PDF (pdf-parse), Word (mammoth), Markdown, plain text
-- User & auth: bcrypt + JWT (jose) with middleware route protection
-- Persistent storage on MySQL with init scripts (init:auth / init:db / init:ai)
-- Modern UI built with Tailwind 4 and componentized architecture
-- Production-ready: lint config, type-check scripts, env.example-driven config
-
-### Technical Features
-- Modern web stack: Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · MySQL · DeepSeek AI · markmap · mammoth · pdf-parse
-- Privacy-first: HTTPS enforced, security headers, sensitive-file isolation
-- SEO-ready: `sitemap.xml`, `robots.txt`, semantic markup
-- License: MIT
-
-## Screenshots
-
-Real screenshots captured after signing in:
-
-### Workbench (after sign-in)
-
-![Workbench](screenshots/preview.png)
-
----
-
-## Quick Start
-
-> **Requirements**: Node.js 20.9+ (22 LTS recommended), npm 10+
->
-> **Required config**: run `cp .env.example .env.local`, then fill in `DEEPSEEK_API_KEY`, `DB_PASSWORD`, etc.
->
-> **Windows note**: if `git clone` fails with `unable to checkout working tree`, run `git config --global core.autocrlf false` first.
-
-Three commands to get started:
+### 1. 备份（强烈建议）
 
 ```bash
-git clone https://gitee.com/qyfanshen/oa.qyfanshen.git
-cd oa.qyfanshen.com
-npm install && npm run dev   # open http://localhost:3000
+# 在服务器项目根目录（如 /www/wwwroot/oa.qyfanshen.com）
+cp -r src src.bak.$(date +%Y%m%d)
+# 备份数据库（宝塔面板 → 数据库 → 备份）
 ```
 
-> Full steps (Nginx, env vars, production) in [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
-## Troubleshooting
+### 2. 覆盖源码
 
-- **`git clone` fails with `unable to checkout working tree`**: Windows line-ending issue — run `git config --global core.autocrlf false` and clone again.
-- **`npm install` fails with ENOENT**: make sure you are in the project root (where `package.json` lives).
-- **Node version too old**: Next.js 16 requires Node 20.9+; use `nvm use 22` or upgrade Node.
-- **`DEEPSEEK_API_KEY` not set**: copy `.env.example` to `.env.local` and fill in a real key, otherwise AI features won't work.
-- **Database connection fails**: make sure MySQL is running and `DB_NAME/DB_USER/DB_PASSWORD` match `.env.local`, then run `npm run init:db` first.
-
-## Usage Guide
-
-1. Configure your environment: `cp .env.example .env.local` and fill in database & AI keys.
-2. Run database init scripts if needed (see `package.json` scripts: init:auth / init:db / init:ai).
-3. Start the app with `npm run dev` (development) or `npm run build && npm start` (production).
-4. Visit http://localhost:3000 and login with your admin account.
-
-## Project Structure
+将本包 `patch/` 目录下的所有文件按相同路径覆盖到项目根目录：
 
 ```
-oa.qyfanshen.com/
-├── README.md            # This file (English)
-├── README.zh.md         # Chinese README
-├── AGENTS.md            # AI agent collaboration notes
-├── TODO.md              # Roadmap & TODOs
-├── CHANGELOG.md         # Version history
-├── CONTRIBUTING.md      # Contribution guide
-├── LICENSE              # MIT License
-├── src/app/            # Next.js App Router (routes)
-├── PRIVACY.md           # Privacy policy
-├── screenshots/         # Visual assets
-│   ├── README.md
-│   └── preview.png
-├── docs/                # Additional documentation
-│   ├── QUICKSTART.md
-│   ├── ARCHITECTURE.md
-│   ├── DEPLOYMENT.md
-│   ├── API.md
-└── .github/             # Issue templates & CI workflows
-    ├── ISSUE_TEMPLATE/
-    ├── workflows/ci.yml
-    └── PULL_REQUEST_TEMPLATE.md
+patch/src/app/api/auth/login/route.ts                    → src/app/api/auth/login/route.ts
+patch/src/app/api/chat/conversations/route.ts            → src/app/api/chat/conversations/route.ts
+patch/src/app/api/chat/conversations/[id]/messages/route.ts → src/app/api/chat/conversations/[id]/messages/route.ts
+patch/src/app/api/chat/conversations/[id]/clear/route.ts → src/app/api/chat/conversations/[id]/clear/route.ts
+patch/src/app/api/chat/messages/[id]/route.ts            → src/app/api/chat/messages/[id]/route.ts
+patch/src/app/api/documents/[id]/route.ts                → src/app/api/documents/[id]/route.ts
+patch/src/app/chat/page.tsx                              → src/app/chat/page.tsx
+patch/src/app/documents/page.tsx                         → src/app/documents/page.tsx
+patch/src/lib/chat.ts                                    → src/lib/chat.ts
 ```
 
-## Architecture
-
-## 概述
-
-- **项目**：梵燊集团 OA 办公自动化系统
-- **类型**：Next.js 16 应用
-- **技术栈**：Next.js 16 · React 19 · TypeScript · Tailwind CSS 4 · MySQL · DeepSeek AI · markmap · mammoth · pdf-parse
-
-## 模块划分
-
-
-
-
-- **App Router**：`app/` 下采用 Next.js App Router（Server + Client Components）。
-- **API Routes**：`app/api/*` 提供 RESTful 接口。
-- **AI 能力**：`ai/` 模块封装 DeepSeek 等 LLM 调用，输出摘要、思维导图、问答。
-
-
-## 数据流
-
-```
-[Browser]
-   │
-   ├─── 静态资源（Nginx / CDN）
-   │
-
-   ├─── /api/* (Next.js) ──► [MySQL] + [DeepSeek AI]
-
-   │
-   └─── /admin/*（如适用）
-```
-
-## 安全设计
-
-- HTTPS 强制（301 跳转）
-- 安全响应头：CSP / X-Frame-Options / Referrer-Policy / Permissions-Policy
-- 敏感文件（`.env`、`*.bak.*`、`storage/`、`.user.ini`）通过 `.gitignore` + Nginx deny 双重保护
-- 接口限流（PHP 站 `api/rate_limit.php`）
-- CSRF token 校验（PHP 站 `includes/csrf.php`）
-
-## Development
-
-- Linting / formatting per project conventions
-- Run `git status` before committing
-- Follow the security guidelines in `.env.example`
-
-## API Reference
-
-See [`docs/API.md`](docs/API.md) for the full API surface. Current modules include:
-
-- `app/api/auth`
-- `app/api/documents`
-- `app/api/ai`
-- `app/api/users`
-
-## Deployment
-
-## 生产部署
-
-### 1. 构建生产包
+或在服务器上直接执行：
 
 ```bash
-cd /var/www/oa.qyfanshen.com
-npm install
+cd /www/wwwroot/oa.qyfanshen.com
+# 将 patch 目录上传到项目下后执行：
+cp -r patch/src/* src/
+```
+
+### 3. 执行数据库迁移
+
+宝塔面板 → 数据库 → 选择 `fanshen_oa` → 导入 `sql/001_chat_message_deletions.sql`
+（或命令行：`mysql -u fanshen_oa_app -p fanshen_oa < 001_chat_message_deletions.sql`）
+
+### 4. 重新构建并重启
+
+```bash
+cd /www/wwwroot/oa.qyfanshen.com
 npm run build
+# 通过宝塔 Node 项目重启，或：
+pm2 reload ecosystem.config.cjs   # 若使用 PM2
 ```
 
-### 2. Nginx 反向代理（推荐）
+> **注意**：必须重新 `npm run build`，生产模式运行的是构建产物，覆盖源码后不构建不生效。
 
-```nginx
-server {
-    listen 80;
-    server_name oa.qyfanshen.com;
-    return 301 https://$server_name$request_uri;
-}
+### 5. 验证
 
-server {
-    listen 443 ssl http2;
-    server_name oa.qyfanshen.com;
+- 登录页：连续错误登录 10 次不再出现"尝试次数过多"提示
+- 聊天：右键消息删除 → 自己看不到、对方仍可见
+- 聊天：右键会话 → "清空聊天记录" → 自己清空、对方仍可见
+- 文档：用管理员账号打开文档管理 → 中栏头部出现红色"删除"按钮，可删任意文档
+- 文档：私密文档，未指定人员访问下载/预览返回 403
 
-    ssl_certificate     /etc/nginx/ssl/fanshen-oa.crt;
-    ssl_certificate_key /etc/nginx/ssl/fanshen-oa.key;
-
-    # 安全头
-    add_header X-Frame-Options "SAMEORIGIN" always;
-    add_header X-Content-Type-Options "nosniff" always;
-    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
-    add_header Permissions-Policy "geolocation=(), microphone=(), camera=()" always;
-
-    # 反向代理到 Next.js（默认 3000 端口）
-    location / {
-        proxy_pass http://127.0.0.1:3000;
-        proxy_http_version 1.1;
-        proxy_set_header Upgrade $http_upgrade;
-        proxy_set_header Connection "upgrade";
-        proxy_set_header Host $host;
-        proxy_set_header X-Real-IP $remote_addr;
-        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
-        proxy_set_header X-Forwarded-Proto $scheme;
-    }
-
-    # 静态资源缓存
-    location ~* \.(css|js|jpg|jpeg|png|gif|svg|woff2?)$ {
-        expires 7d;
-        add_header Cache-Control "public, max-age=604800, immutable";
-    }
-
-    # 禁止访问敏感文件
-    location ~ /\.(env|user\.ini|htaccess|bak\.|composer\.json|composer\.lock|package\.json|\.git) {
-        deny all;
-        return 404;
-    }
-}
-```
-
-### 3. 进程管理
-
-使用宝塔「Node 项目管理器」或 PM2 启动：
+## 回滚
 
 ```bash
-# PM2 方式
-cd /var/www/oa.qyfanshen.com
-npm install pm2 -g
-pm2 start npm --name "oa" -- start
-pm2 save
-pm2 startup
+# 还原源码
+rm -rf src && mv src.bak.20260811 src
+# 还原数据库（宝塔面板恢复备份）
+# 重新构建
+npm run build && 重启
 ```
 
-### 4. 部署后检查清单
+## 附：本地开发环境已同步的配置（生产服务器不需要）
 
-- [ ] HTTPS 已生效（浏览器锁图标）
-- [ ] `https://oa.qyfanshen.com/.env` 返回 404
-- [ ] 安全响应头可在 https://securityheaders.com 验证为 A 或 A+
-- [ ] sitemap.xml 可访问
-- [ ] robots.txt 可访问
-- [ ] 隐私页可访问（Next.js 路由）
-
-## Code of Conduct
-
-Please read our [Code of Conduct](CODE_OF_CONDUCT.md) — be kind and respectful.
-
-## Security
-
-Spotted a security issue? 💖 Thank you for disclosing it responsibly!
-
-Before sending the report, please take a moment to skim the [Security Policy](SECURITY.md) — it helps us respond faster and ensures nothing slips through.
-
-## Contributing
-
-Contributions are warmly welcomed! 💖
-
-If you'd like to help out, please read our [CONTRIBUTING.md](CONTRIBUTING.md) and use the [issue templates](.github/ISSUE_TEMPLATE/) along with the [PR template](.github/PULL_REQUEST_TEMPLATE.md) — it makes collaboration much smoother for everyone. 🙏
-
-## License
-
-This project is licensed under the **MIT License**.
-
-**You are free to:**
-- ✅ Use commercially
-- ✅ Modify
-- ✅ Distribute
-- ✅ Sublicense
-- ✅ Use privately
-
-**Under the following conditions:**
-- 📄 Include the original copyright and license notice in any copy of the software
-
-**Full text:** See the [LICENSE](LICENSE) file for the complete license.
-
-## Acknowledgments
-
-- Inspired by [x007xyz/flycut-caption](https://github.com/x007xyz/flycut-caption) repo style
-- Built by the Fanshen Group engineering team
-
-## Support
-
-- Issues: please use the in-repo issue templates
-- Domain: https://oa.qyfanshen.com
-
-## Contact Us
-
-Scan the QR code below to add our enterprise WeChat for technical support and business inquiries:
-
-![WeChat QR Code](screenshots/wechat-qrcode.png)
-
-Or reach us at:
-- Website: <https://qyfanshen.com>
-- Issues: please use the in-repo issue templates
-
----
-
-**Copyright © 2026 [qyfanshen](https://github.com/qyfanshen). All rights reserved.**
-
-Licensed under the [MIT License](LICENSE).
-# oa.qyfanshen.com
+- `.env.local`：本地开发模式（APP_ENV=development / APP_URL=http://localhost:3000）
+- `my.ini`：本地 MySQL 便携版路径修复

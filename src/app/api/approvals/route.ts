@@ -4,7 +4,7 @@ import type { RowDataPacket } from "mysql2";
 import { getSessionFromRequest } from "@/lib/auth";
 import { getDb } from "@/lib/db";
 import { buildExpenseSteps } from "@/lib/approval-flow";
-import { createNotification, resolveUserIdsByEmployeeIds } from "@/lib/notifications";
+import { notifyApprovalApprovers } from "@/lib/notifications";
 
 export const runtime = "nodejs";
 
@@ -97,28 +97,22 @@ export async function POST(request: NextRequest) {
   const steps = await buildExpenseSteps(amount > 0 ? amount : 1, department, applicantId);
   await getDb().execute("INSERT INTO approval_requests (id, flow_id, applicant_id, title, content, approval_type, amount, status, current_step, steps) VALUES (?, 'employee_custom', ?, ?, ?, ?, ?, 'pending', 0, ?)", [id, applicantId, title, content, type, amount > 0 ? amount : null, JSON.stringify(steps)]);
 
-  // 通知第一位审批人
-  const firstStep = steps[0];
-  if (firstStep?.approverId) {
-    const userIds = await resolveUserIdsByEmployeeIds([firstStep.approverId]);
-    await createNotificationBatchSafe(userIds, {
-      type: "approval_pending",
-      title: `待审批：${title}`,
-      content: `${session.name || "同事"}提交了「${title}」，请尽快处理`,
-      relatedUrl: `/approvals/${id}`,
-      relatedId: id,
-    });
+  // 通知整个审批流中的所有审批人（部门上级 + 管理层）
+  try {
+    await notifyApprovalApprovers(
+      steps,
+      {
+        type: "approval_pending",
+        title: `待审批：${title}`,
+        content: `${session.name || "同事"}提交了「${title}」，请尽快处理`,
+        relatedUrl: `/approvals/${id}`,
+        relatedId: id,
+      },
+      applicantId
+    );
+  } catch (e) {
+    console.error("[approvals POST] notify failed:", e);
   }
 
   return NextResponse.json({ id }, { status: 201 });
-}
-
-// 引入避免和下面重复
-async function createNotificationBatchSafe(
-  userIds: number[],
-  payload: { type: string; title: string; content?: string; relatedUrl?: string; relatedId?: string }
-) {
-  for (const uid of userIds) {
-    await createNotification({ recipientId: uid, ...payload });
-  }
 }
