@@ -10,7 +10,7 @@
   <a href="https://github.com/qyfanshen/oa.qyfanshen/actions"><img src="https://img.shields.io/github/actions/workflow/status/qyfanshen/oa.qyfanshen/ci.yml?branch=master&label=CI" alt="CI"></a>
   <a href="https://img.shields.io/github/languages/code-size/qyfanshen/oa.qyfanshen"><img src="https://img.shields.io/github/languages/code-size/qyfanshen/oa.qyfanshen" alt="代码体积"></a>
   <a href="https://github.com/qyfanshen/oa.qyfanshen/issues"><img src="https://img.shields.io/github/issues/qyfanshen/oa.qyfanshen" alt="Issues"></a>
-  <a href="https://github.com/qyfanshen/oa.qyfanshen/stargazers"><img src="https://img.shields.io/github/stars/qyfanshen/oa.qyfanshen?style=social" alt="Stars"></a>
+  <a href="https://github.com/qyfanshen/oa.qyfanshen"><img src="https://img.shields.io/github/stars/qyfanshen/oa.qyfanshen?style=social" alt="Stars"></a>
 </p>
 
 ---
